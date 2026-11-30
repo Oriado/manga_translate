@@ -27,7 +27,7 @@ Every page has a JSON file with its text blocks. All steps read and write it:
 2. Open a manga and choose an English chapter → **Відкрити**. You can read the pages or download **PDF оригіналу**.
 3. Press **Перекласти українською**. A progress bar shows how far it is (about 20–40 s per page). You can leave the page, it keeps working.
 4. Click a translated page to fix the text → **Перемалювати**.
-5. Download **PDF українською**.
+5. Download **PDF українською**. All chapters you opened are listed in **Мої розділи** (saved in your browser), so you can leave a page while it translates.
 
 **Important:** on the free server files are temporary. They are deleted when the server restarts (after updates or 15 minutes without visitors). Download the PDF right after translating.
 

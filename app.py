@@ -93,7 +93,7 @@ document.addEventListener("submit", function (event) {
 });
 </script>
 </head><body>
-<header><a class="logo" href="/">📖 Manga Translator</a><a href="/">Пошук</a></header>
+<header><a class="logo" href="/">📖 Manga Translator</a><a href="/">Пошук</a><a href="/my">Мої розділи</a></header>
 <main>
 """
 
@@ -351,7 +351,64 @@ async def start(request: Request, background_tasks: BackgroundTasks):
       if not is_working(chapter_id):
             status[chapter_id] = "Завантажую сторінки з MangaDex..."
             background_tasks.add_task(download_task, chapter_id)
-      return RedirectResponse("/chapter/" + chapter_id, status_code=303)
+
+      my = my_chapters(request)
+      if chapter_id in my:
+            my.remove(chapter_id)
+      my.insert(0, chapter_id)
+
+      response = RedirectResponse("/chapter/" + chapter_id, status_code=303)
+      response.set_cookie("my", ",".join(my[:50]), max_age=60 * 60 * 24 * 30)
+      return response
+
+
+def my_chapters(request):
+      text = request.cookies.get("my", "")
+      return [chapter for chapter in text.split(",") if chapter != ""]
+
+
+@app.get("/my", response_class=HTMLResponse)
+def my_page(request: Request):
+      chapters = [chapter for chapter in my_chapters(request) if os.path.exists("input/" + chapter)]
+
+      html = style
+      if any(is_working(chapter) for chapter in chapters):
+            html += '<meta http-equiv="refresh" content="5">'
+      html += '<h1>Мої розділи</h1>'
+      html += '<p class="status">Тут з\'являються розділи, які ви відкрили і переклали. '
+      html += 'Файли на сервері тимчасові і видаляються після перезапуску, тому завантажуйте PDF одразу.</p>'
+
+      if len(chapters) == 0:
+            html += '<p class="hint">Поки що тут порожньо. <a href="/">Знайдіть мангу</a> і відкрийте розділ.</p>'
+
+      html += '<table>'
+      for chapter in chapters:
+            info = read_info(chapter)
+            pages = sorted(os.listdir("input/" + chapter))
+            translated = 0
+            if os.path.exists("output/" + chapter):
+                  translated = len(os.listdir("output/" + chapter))
+
+            preview = ""
+            if len(pages) > 0:
+                  preview = '<img src="/input/' + chapter + '/' + pages[0] + '" style="width:60px; border-radius:4px">'
+
+            text = status.get(chapter, "")
+            if is_working(chapter):
+                  text = '<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>' + escape(text)
+            else:
+                  text = "Перекладено " + str(translated) + " з " + str(len(pages)) + " сторінок"
+
+            html += '<tr><td>' + preview + '</td>'
+            html += '<td><a href="/chapter/' + chapter + '"><b>' + escape(info["title"]) + ', розділ ' + escape(str(info["chapter"])) + '</b></a><br>'
+            html += '<span class="hint">' + text + '</span></td><td style="text-align:right">'
+            if translated > 0 and not is_working(chapter):
+                  html += '<a class="button" href="/chapter/' + chapter + '/pdf">PDF українською</a> '
+            if not status.get(chapter, "").startswith("Завантажую"):
+                  html += '<a class="button gray" href="/chapter/' + chapter + '/pdf_original">PDF оригіналу</a> '
+            html += '<a class="button outline" href="/chapter/' + chapter + '">Відкрити</a></td></tr>'
+      html += '</table>'
+      return html
 
 
 @app.post("/chapter/{chapter}/translate")
@@ -423,14 +480,14 @@ def chapter_page(chapter):
                   done = len(os.listdir("input/" + chapter))
             percent = int(done * 100 / max(info["pages"], 1))
             html += '<div class="bar"><div style="width:' + str(percent) + '%"></div></div>'
-            html += '<p class="hint">Завантажено ' + str(done) + ' з ' + str(info["pages"]) + ' сторінок.</p>'
+            html += '<p class="hint">Завантажено ' + str(done) + ' з ' + str(info["pages"]) + ' сторінок. Можна піти з цієї сторінки: розділ буде у вкладці <a href="/my">«Мої розділи»</a>.</p>'
 
       if text.startswith("Перекладаю") and chapter in progress:
             done, total = progress[chapter]
             percent = int(done * 100 / total)
             html += '<div class="bar"><div style="width:' + str(percent) + '%"></div></div>'
             html += '<p class="hint">' + str(percent) + '%. Одна сторінка перекладається приблизно 20–40 секунд. '
-            html += 'Можна піти на головну або закрити вкладку: переклад продовжиться, а результат з\'явиться тут.</p>'
+            html += 'Можна піти з цієї сторінки: переклад продовжиться, а готовий розділ буде у вкладці <a href="/my">«Мої розділи»</a>.</p>'
 
       if working:
             if not text.startswith("Завантажую"):
