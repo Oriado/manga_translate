@@ -23,8 +23,8 @@ Every page has a JSON file with its text blocks. All steps read and write it:
 
 ## How to use
 
-1. Search a manga by title.
-2. Open it and choose an English chapter → **Відкрити**. You can read the pages or download **PDF оригіналу**.
+1. Paste a MangaDex chapter link at the top, or start typing a manga title: results appear below as you type (with status, year and number of English chapters).
+2. Open a manga and choose an English chapter → **Відкрити**. You can read the pages or download **PDF оригіналу**.
 3. Press **Перекласти українською**. A progress bar shows how far it is (about 20–40 s per page). You can leave the page, it keeps working.
 4. Click a translated page to fix the text → **Перемалювати**.
 5. Download **PDF українською**.

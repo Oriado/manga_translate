@@ -47,6 +47,7 @@ def get_chapter_details(chapter_id):
             "chapter": attributes["chapter"],
             "language": language,
             "rating": rating,
+            "pages": attributes["pages"],
       }
 
 

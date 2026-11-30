@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from download_chapter import get_chapter_id, get_chapter_details, download_chapter
 from pipeline import process_page
 from render import render_page
-from search import search_manga, get_manga, get_chapters, get_cover_image
+from search import search_manga, get_manga, get_chapters, get_cover_image, count_chapters
 import config
 import translate as translate_module
 
@@ -67,13 +67,33 @@ summary::-webkit-details-marker { display: none; }
 .error { color: #c0392b; font-weight: bold; }
 .grid { display: flex; flex-wrap: wrap; gap: 18px; }
 .card { width: 170px; color: #222; text-decoration: none; font-size: 14px; font-weight: 600; }
+.spinner { display: inline-block; width: 22px; height: 22px; border: 3px solid #d6d3ff; border-top-color: #4a3aff; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 8px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading { text-align: center; padding: 30px; color: #666; }
+.meta { font-weight: normal; color: #666; font-size: 13px; }
+.search-box { max-width: 900px; margin: 0 auto; text-align: left; }
+.search-box label { font-weight: bold; display: block; margin: 18px 0 6px; }
+.row { display: flex; gap: 10px; }
+.row input[type=text] { max-width: none; flex: 1; }
 .card img { width: 170px; height: 245px; object-fit: cover; border-radius: 8px; background: #ddd; transition: transform 0.15s; }
 .card:hover img { transform: scale(1.04); }
 table { border-collapse: collapse; width: 100%; }
 td { padding: 8px 12px; border-bottom: 1px solid #eee; }
 tr:hover { background: #fafafa; }
-</style></head><body>
-<header><a class="logo" href="/">📖 Manga Translator</a><a href="/">Пошук</a><a href="/#my">Мої розділи</a></header>
+</style>
+<script>
+document.addEventListener("submit", function (event) {
+      var button = event.submitter;
+      if (button && button.classList.contains("wait")) {
+            setTimeout(function () {
+                  button.disabled = true;
+                  button.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>Зачекайте...';
+            }, 10);
+      }
+});
+</script>
+</head><body>
+<header><a class="logo" href="/">📖 Manga Translator</a><a href="/">Пошук</a></header>
 <main>
 """
 
@@ -143,51 +163,125 @@ def translate_task(chapter_id, lang):
 @app.get("/", response_class=HTMLResponse)
 def index(error: str = ""):
       html = style.replace("<main>", '<main class="plain">')
-      working = any(is_working(chapter) for chapter in status)
-      if working:
-            html += '<meta http-equiv="refresh" content="5">'
       html += '<div class="hero"><h1>Переклад манги українською</h1>'
       html += '<p>Манга береться з <a href="https://mangadex.org" target="_blank">MangaDex</a>. Перекладаються розділи англійською.</p>'
-      html += '<form method="get" action="/search">'
-      html += '<input type="text" name="q" placeholder="Назва манги англійською або японською, наприклад City Hunter"> '
-      html += '<button type="submit">Шукати</button>'
-      if config.SHOW_ADULT:
-            html += '<br><label><input type="checkbox" name="adult" value="1"> показувати 18+</label>'
-      html += '</form>'
-      html += '<p class="hint">1. Знайдіть мангу → 2. Відкрийте розділ і перегляньте оригінал → 3. Перекладіть і завантажте PDF</p>'
+      html += '<div class="search-box">'
+
+      html += '<label>Посилання на розділ MangaDex</label>'
+      html += '<form method="post" action="/start" class="row">'
+      html += '<input type="text" name="link" placeholder="https://mangadex.org/chapter/...">'
+      html += '<button class="wait" type="submit">Відкрити розділ</button></form>'
       if error != "":
             html += '<p class="error">' + escape(error) + '</p>'
-      html += '<details style="margin-top:20px"><summary class="button outline">🔗 Маєте посилання на розділ MangaDex?</summary><br>'
-      html += '<form method="post" action="/start">'
-      html += '<input type="text" name="link" placeholder="https://mangadex.org/chapter/..."> '
-      html += '<button class="outline" type="submit">Відкрити розділ</button></form></details></div>'
 
-      chapters = sorted(os.listdir("input"))
-      if len(chapters) > 0:
-            html += '<div class="box"><h2 id="my">Мої розділи</h2>'
-            for chapter in chapters:
-                  info = read_info(chapter)
-                  html += '<p><a href="/chapter/' + chapter + '">' + escape(info["title"]) + ', розділ ' + escape(str(info["chapter"])) + '</a> '
-                  html += '<span class="hint">' + escape(status.get(chapter, "")) + '</span></p>'
-            html += '</div>'
+      html += '<label>Або знайдіть мангу за назвою</label>'
+      html += '<form id="search" class="row">'
+      html += '<input type="text" id="q" autocomplete="off" placeholder="Почніть друкувати, наприклад City Hunter">'
+      html += '<button type="submit">Шукати</button></form>'
+      if config.SHOW_ADULT:
+            html += '<label style="font-weight:normal"><input type="checkbox" id="adult"> показувати 18+</label>'
+      html += '</div></div>'
+      html += '<div id="results"></div>'
+
+      html += """<script>
+var input = document.getElementById("q");
+var results = document.getElementById("results");
+var adult = document.getElementById("adult");
+var timer = null;
+var searchNumber = 0;
+
+function runSearch() {
+      var text = input.value.trim();
+      history.replaceState(null, "", text ? "/?q=" + encodeURIComponent(text) : "/");
+      if (text.length < 2) {
+            results.innerHTML = "";
+            return;
+      }
+      searchNumber = searchNumber + 1;
+      var myNumber = searchNumber;
+      results.innerHTML = '<div class="loading"><span class="spinner"></span>Шукаю...</div>';
+      var url = "/api/search?q=" + encodeURIComponent(text);
+      if (adult && adult.checked) {
+            url = url + "&adult=1";
+      }
+      fetch(url).then(function (response) { return response.text(); }).then(function (html) {
+            if (myNumber != searchNumber) {
+                  return;
+            }
+            results.innerHTML = html;
+            loadCounts(myNumber);
+      });
+}
+
+async function loadCounts(myNumber) {
+      var items = document.querySelectorAll("[data-count]");
+      for (var i = 0; i < items.length; i++) {
+            if (myNumber != searchNumber) {
+                  return;
+            }
+            var response = await fetch("/api/count/" + items[i].dataset.count);
+            items[i].textContent = await response.text();
+            await new Promise(function (resolve) { setTimeout(resolve, 250); });
+      }
+}
+
+input.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(runSearch, 400);
+});
+document.getElementById("search").addEventListener("submit", function (event) {
+      event.preventDefault();
+      clearTimeout(timer);
+      runSearch();
+});
+if (adult) {
+      adult.addEventListener("change", runSearch);
+}
+
+var start = new URLSearchParams(location.search).get("q");
+if (start) {
+      input.value = start;
+      runSearch();
+}
+</script>"""
       return html
 
 
-@app.get("/search", response_class=HTMLResponse)
-def search(q: str = "", adult: str = ""):
-      results = search_manga(q, adult == "1" and config.SHOW_ADULT)
+@app.get("/search")
+def search(q: str = ""):
+      return RedirectResponse("/?q=" + q, status_code=303)
 
-      html = style + '<a href="/">← на головну</a><h1>Пошук: ' + escape(q) + '</h1>'
+
+status_names = {"ongoing": "виходить", "completed": "завершена", "hiatus": "на паузі", "cancelled": "скасована"}
+
+
+@app.get("/api/search", response_class=HTMLResponse)
+def api_search(q: str = "", adult: str = ""):
+      results = search_manga(q, adult == "1" and config.SHOW_ADULT)
       if len(results) == 0:
-            html += "<p>Нічого не знайдено.</p>"
-      html += '<div class="grid">'
+            return '<p class="loading">Нічого не знайдено. Спробуйте назву англійською або японською (латиницею).</p>'
+
+      html = '<main><div class="grid">'
       for manga in results:
             cover = ""
             if manga["cover"]:
                   cover = '/cover/' + manga["id"] + '/' + manga["cover"]
-            html += '<a class="card" href="/manga/' + manga["id"] + '"><img src="' + cover + '"><br>' + escape(manga["title"]) + '</a>'
-      html += '</div>'
+            meta = status_names.get(manga["status"], "")
+            if manga["year"]:
+                  meta = meta + " · " + str(manga["year"])
+            html += '<a class="card" href="/manga/' + manga["id"] + '"><img src="' + cover + '" loading="lazy"><br>' + escape(manga["title"])
+            html += '<br><span class="meta">' + meta + '</span>'
+            html += '<br><span class="meta" data-count="' + manga["id"] + '">…</span></a>'
+      html += '</div></main>'
       return html
+
+
+@app.get("/api/count/{manga_id}", response_class=HTMLResponse)
+def api_count(manga_id):
+      try:
+            return str(count_chapters(manga_id)) + " розд. англійською"
+      except Exception:
+            return ""
 
 
 @app.get("/cover/{manga_id}/{file_name}")
@@ -202,7 +296,7 @@ def manga_page(manga_id, lang: str = "en", offset: int = 0):
             return RedirectResponse("/?error=Цей тайтл 18+, на цьому сайті він недоступний", status_code=303)
       chapters, total = get_chapters(manga_id, lang, offset)
 
-      html = style + '<a href="/">← на головну</a>'
+      html = style + '<a href="/" onclick="if (history.length > 1) { history.back(); return false; }">← назад до пошуку</a>'
       html += '<div style="display:flex; gap:20px; margin-top:15px">'
       if manga["cover"]:
             html += '<img src="/cover/' + manga_id + '/' + manga["cover"] + '" style="width:200px; border-radius:6px">'
@@ -219,7 +313,7 @@ def manga_page(manga_id, lang: str = "en", offset: int = 0):
                   name += ": " + chapter["title"]
             html += '<tr><td>' + escape(name) + '</td><td>' + str(chapter["pages"]) + ' стор.</td><td>'
             html += '<form method="post" action="/start" style="margin:0"><input type="hidden" name="link" value="' + chapter["id"] + '">'
-            html += '<button type="submit">Відкрити</button></form></td></tr>'
+            html += '<button class="wait" type="submit">Відкрити</button></form></td></tr>'
       html += '</table>'
 
       if offset > 0:
@@ -315,14 +409,23 @@ def chapter_page(chapter):
       html = style
       if working:
             html += '<meta http-equiv="refresh" content="3">'
-      html += '<a href="/">← на головну</a>'
+      html += '<a href="/" onclick="if (history.length > 1) { history.back(); return false; }">← назад</a>'
       html += '<h1>' + escape(info["title"]) + ', розділ ' + escape(str(info["chapter"])) + '</h1>'
       html += '<p><a href="https://mangadex.org/chapter/' + chapter + '" target="_blank">Відкрити розділ на MangaDex ↗</a></p>'
       html += '<p class="hint">⚠️ Файли на сервері зберігаються тимчасово і видаляються після перезапуску. Завантажте PDF одразу після перекладу.</p>'
       if text != "":
-            html += '<p class="status">' + escape(text) + '</p>'
+            spinner = '<span class="spinner"></span>' if working else ""
+            html += '<p class="status">' + spinner + escape(text) + '</p>'
 
-      if working and chapter in progress:
+      if text.startswith("Завантажую") and "pages" in info:
+            done = 0
+            if os.path.exists("input/" + chapter):
+                  done = len(os.listdir("input/" + chapter))
+            percent = int(done * 100 / max(info["pages"], 1))
+            html += '<div class="bar"><div style="width:' + str(percent) + '%"></div></div>'
+            html += '<p class="hint">Завантажено ' + str(done) + ' з ' + str(info["pages"]) + ' сторінок.</p>'
+
+      if text.startswith("Перекладаю") and chapter in progress:
             done, total = progress[chapter]
             percent = int(done * 100 / total)
             html += '<div class="bar"><div style="width:' + str(percent) + '%"></div></div>'
@@ -330,14 +433,15 @@ def chapter_page(chapter):
             html += 'Можна піти на головну або закрити вкладку: переклад продовжиться, а результат з\'явиться тут.</p>'
 
       if working:
-            html += '<form method="post" action="/chapter/' + chapter + '/stop"><button class="red" type="submit">Зупинити</button></form>'
+            if not text.startswith("Завантажую"):
+                  html += '<form method="post" action="/chapter/' + chapter + '/stop"><button class="red" type="submit">Зупинити</button></form>'
       else:
             html += '<form style="display:inline" method="post" action="/chapter/' + chapter + '/translate">'
             html += '<input type="hidden" name="lang" value="' + escape(info["language"] if info["language"] in config.LANGUAGES else "en") + '">'
             if translated == 0:
-                  html += '<button type="submit">Перекласти українською</button></form> '
+                  html += '<button class="wait" type="submit">Перекласти українською</button></form> '
             else:
-                  html += '<button type="submit">Перекласти / продовжити переклад</button></form> '
+                  html += '<button class="wait" type="submit">Перекласти / продовжити переклад</button></form> '
             html += '<a class="button gray" href="/chapter/' + chapter + '/pdf_original">PDF оригіналу</a> '
             if translated > 0:
                   html += '<a class="button" href="/chapter/' + chapter + '/pdf">PDF українською</a> '

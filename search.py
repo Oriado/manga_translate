@@ -35,13 +35,44 @@ def search_manga(text, adult=False):
 
       results = []
       for manga in data["data"]:
+            attributes = manga["attributes"]
+            names = [get_title(attributes)]
+            for alt in attributes["altTitles"]:
+                  names.extend(alt.values())
             results.append({
                   "id": manga["id"],
-                  "title": get_title(manga["attributes"]),
+                  "title": get_title(attributes),
                   "cover": get_cover(manga),
-                  "languages": manga["attributes"]["availableTranslatedLanguages"],
+                  "status": attributes["status"],
+                  "year": attributes["year"],
+                  "score": match_score(text, names),
             })
+
+      results.sort(key=lambda manga: manga["score"])
       return results
+
+
+def match_score(text, names):
+      text = text.lower().strip()
+      best = 3
+      for name in names:
+            name = name.lower()
+            if name == text:
+                  best = min(best, 0)
+            elif name.startswith(text):
+                  best = min(best, 1)
+            elif text in name:
+                  best = min(best, 2)
+      return best
+
+
+def count_chapters(manga_id):
+      response = requests.get(API + "/manga/" + manga_id + "/aggregate", params={"translatedLanguage[]": "en"})
+      data = response.json()
+      count = 0
+      for volume in data["volumes"].values():
+            count = count + len(volume["chapters"])
+      return count
 
 
 def get_manga(manga_id):
